@@ -1,0 +1,8 @@
+{
+  "name": "Remix Keystone Concierge",
+  "description": "Client-facing real estate project management, unified MLS \u0026 affordability concierge, secure document vault, and vendor orchestration platform.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
