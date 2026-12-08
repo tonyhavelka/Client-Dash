@@ -1,4 +1,4 @@
-import { isAdminEmail, type AppUser as User } from '../auth.ts';
+import { isAdminUser, type AppUser as User } from '../auth.ts';
 import {
   ArrowRight,
   Building2,
@@ -7,19 +7,23 @@ import {
   ClipboardCheck,
   Compass,
   ExternalLink,
+  Eye,
+  EyeOff,
   Globe,
   KeyRound,
   Landmark,
+  Lock,
   LogOut,
   MailCheck,
   Scale,
   Search,
   ShieldCheck,
+  User as UserIcon,
   UserPlus,
   Users,
   Wrench,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import type { UserRole } from '../types.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -28,12 +32,24 @@ export interface PortalEntryAuthOptions {
   joinInviteCode?: string;
 }
 
+export interface CredentialsAuthPayload {
+  mode: 'login' | 'signup';
+  username: string;
+  password: string;
+  displayName?: string;
+}
+
 interface PortalEntryProps {
   authUser: User | null;
   initialRole?: UserRole;
   signingIn: boolean;
   errorMsg: string;
   onEnterPortal: (role: UserRole, options?: PortalEntryAuthOptions) => Promise<void>;
+  onCredentialsAuth: (
+    payload: CredentialsAuthPayload,
+    role: UserRole,
+    options?: PortalEntryAuthOptions,
+  ) => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenGanttPreview?: () => void;
   onOpenListingShowcase?: (listingId?: string) => void;
@@ -124,6 +140,7 @@ export function PortalEntry({
   signingIn,
   errorMsg,
   onEnterPortal,
+  onCredentialsAuth,
   onSignOut,
   onOpenGanttPreview,
   onOpenListingShowcase,
@@ -135,6 +152,13 @@ export function PortalEntry({
   const [selectedRole, setSelectedRole] = useState<UserRole>(initialRole);
   const [ownerSlot, setOwnerSlot] = useState<'owner_1' | 'owner_2'>('owner_1');
   const [joinInviteCode, setJoinInviteCode] = useState('');
+  const [authMode, setAuthMode] = useState<'login' | 'signup'>('login');
+  const [username, setUsername] = useState('');
+  const [displayName, setDisplayName] = useState('');
+  const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [localError, setLocalError] = useState('');
   const noticeMsg = '';
 
   const activeCard = ROLE_CARDS.find((c) => c.role === selectedRole) || ROLE_CARDS[0];
@@ -144,7 +168,49 @@ export function PortalEntry({
     : 'standard';
 
   const isNonAdminAgent =
-    Boolean(authUser) && !isAdminEmail(authUser?.email) && selectedRole === 'agent';
+    Boolean(authUser) && !isAdminUser(authUser) && selectedRole === 'agent';
+
+  async function handleAuthSubmit(e: FormEvent) {
+    e.preventDefault();
+    setLocalError('');
+    const trimmedUser = username.trim();
+    if (!trimmedUser) {
+      setLocalError('Please enter a username.');
+      return;
+    }
+    if (trimmedUser.length < 3) {
+      setLocalError('Username must be at least 3 characters.');
+      return;
+    }
+    if (!password) {
+      setLocalError('Please enter a password.');
+      return;
+    }
+    if (authMode === 'signup') {
+      if (password.length < 6) {
+        setLocalError('Password must be at least 6 characters.');
+        return;
+      }
+      if (password !== confirmPassword) {
+        setLocalError('Passwords do not match.');
+        return;
+      }
+    }
+
+    await onCredentialsAuth(
+      {
+        mode: authMode,
+        username: trimmedUser,
+        password,
+        displayName: authMode === 'signup' ? displayName.trim() || undefined : undefined,
+      },
+      selectedRole,
+      {
+        ownerSlot: effectiveOwnerSlot,
+        joinInviteCode: effectiveOwnerSlot === 'owner_2' ? joinInviteCode.trim() : undefined,
+      },
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -228,19 +294,24 @@ export function PortalEntry({
         <button
           type="button"
           disabled={signingIn || isNonAdminAgent}
-          onClick={() =>
-            void onEnterPortal(selectedRole, {
-              ownerSlot: effectiveOwnerSlot,
-              joinInviteCode: effectiveOwnerSlot === 'owner_2' ? joinInviteCode.trim() : undefined,
-            })
-          }
+          onClick={() => {
+            if (authUser) {
+              void onEnterPortal(selectedRole, {
+                ownerSlot: effectiveOwnerSlot,
+                joinInviteCode:
+                  effectiveOwnerSlot === 'owner_2' ? joinInviteCode.trim() : undefined,
+              });
+            } else {
+              document.getElementById('portal-username-input')?.focus();
+            }
+          }}
           className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer disabled:opacity-50"
         >
           {signingIn
-            ? 'Connecting...'
+            ? 'Signing in...'
             : authUser
               ? 'Open Workspace'
-              : 'Google Sign-In'}
+              : 'Sign In'}
         </button>
       </header>
 
@@ -448,16 +519,16 @@ export function PortalEntry({
                   </div>
                 ) : null}
 
-                {/* Signed in with Google OR Google Account sign-in button */}
+                {/* Signed-in card OR Username & Password Log In / Sign Up form */}
                 {authUser ? (
                   <div className="space-y-3">
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-slate-900 truncate">
-                          {authUser.displayName || authUser.email}
+                          {authUser.displayName || authUser.username}
                         </p>
                         <p className="text-xs text-slate-500 truncate">
-                          {authUser.email}{' '}
+                          @{authUser.username}{' '}
                           {isDualOwnerRole
                             ? `· ${ownerSlot === 'owner_2' ? 'Co-Owner 2' : 'Owner 1'}`
                             : ''}
@@ -516,31 +587,149 @@ export function PortalEntry({
                     </button>
                   </div>
                 ) : (
-                  <div className="space-y-3">
-                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed">
-                      {isDualOwnerRole ? (
-                        ownerSlot === 'owner_2' ? (
-                          <span>
-                            <strong className="text-slate-900">Co-Owner #2 Entry Point:</strong>{' '}
-                            Sign in with your Google Account and enter Owner 1&apos;s Household Invite Code to share repairs, bills, Dream Board &amp; messages.
-                          </span>
-                        ) : (
-                          <span>
-                            <strong className="text-slate-900">Owner #1 Primary Entry Point:</strong>{' '}
-                            Sign in with your Google Account to open your homeowner workspace.
-                          </span>
-                        )
-                      ) : (
-                        <span>
-                          Sign in with your Google Account to access {activeCard.title}.
-                        </span>
-                      )}
+                  <form onSubmit={(e) => void handleAuthSubmit(e)} className="space-y-3">
+                    {/* Log In / Sign Up Mode Switcher */}
+                    <div className="p-1 bg-slate-100 rounded-lg grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('login');
+                          setLocalError('');
+                        }}
+                        className={`px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          authMode === 'login'
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        Existing User Login
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAuthMode('signup');
+                          setLocalError('');
+                        }}
+                        className={`px-3 py-2 rounded-md text-xs font-semibold transition-colors cursor-pointer ${
+                          authMode === 'signup'
+                            ? 'bg-white text-slate-900 shadow-sm'
+                            : 'text-slate-600 hover:text-slate-900'
+                        }`}
+                      >
+                        New User Sign Up
+                      </button>
                     </div>
+
+                    {localError ? (
+                      <div className="p-2.5 rounded-lg bg-rose-50 border border-rose-200 text-xs text-rose-800">
+                        {localError}
+                      </div>
+                    ) : null}
+
+                    <div>
+                      <label
+                        htmlFor="portal-username-input"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Username
+                      </label>
+                      <div className="relative">
+                        <UserIcon className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="portal-username-input"
+                          type="text"
+                          autoComplete="username"
+                          required
+                          value={username}
+                          onChange={(e) => setUsername(e.target.value)}
+                          placeholder="Enter username or email"
+                          className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                        />
+                      </div>
+                    </div>
+
+                    {authMode === 'signup' ? (
+                      <div>
+                        <label
+                          htmlFor="portal-displayname-input"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          Full Name <span className="text-slate-400 font-normal">(optional)</span>
+                        </label>
+                        <input
+                          id="portal-displayname-input"
+                          type="text"
+                          autoComplete="name"
+                          value={displayName}
+                          onChange={(e) => setDisplayName(e.target.value)}
+                          placeholder="e.g. Jordan Ellis"
+                          className="w-full px-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                        />
+                      </div>
+                    ) : null}
+
+                    <div>
+                      <label
+                        htmlFor="portal-password-input"
+                        className="block text-xs font-medium text-slate-700 mb-1"
+                      >
+                        Password
+                      </label>
+                      <div className="relative">
+                        <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                        <input
+                          id="portal-password-input"
+                          type={showPassword ? 'text' : 'password'}
+                          autoComplete={authMode === 'signup' ? 'new-password' : 'current-password'}
+                          required
+                          minLength={authMode === 'signup' ? 6 : 1}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder={
+                            authMode === 'signup' ? 'Create a password (min 6 chars)' : 'Enter password'
+                          }
+                          className="w-full pl-9 pr-10 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 cursor-pointer"
+                        >
+                          {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                        </button>
+                      </div>
+                    </div>
+
+                    {authMode === 'signup' ? (
+                      <div>
+                        <label
+                          htmlFor="portal-confirm-password-input"
+                          className="block text-xs font-medium text-slate-700 mb-1"
+                        >
+                          Confirm Password
+                        </label>
+                        <div className="relative">
+                          <Lock className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                          <input
+                            id="portal-confirm-password-input"
+                            type={showPassword ? 'text' : 'password'}
+                            autoComplete="new-password"
+                            required
+                            minLength={6}
+                            value={confirmPassword}
+                            onChange={(e) => setConfirmPassword(e.target.value)}
+                            placeholder="Re-enter password"
+                            className="w-full pl-9 pr-3 py-2.5 text-sm bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                          />
+                        </div>
+                      </div>
+                    ) : null}
 
                     {isDualOwnerRole && ownerSlot === 'owner_2' ? (
                       <div>
                         <label className="block text-xs font-medium text-slate-700 mb-1">
-                          Household Invite Code (links Google Co-Owner #2 to Owner 1)
+                          Household Invite Code (links Co-Owner #2 to Owner 1)
                         </label>
                         <input
                           type="text"
@@ -553,56 +742,33 @@ export function PortalEntry({
                     ) : null}
 
                     <button
-                      type="button"
-                      disabled={signingIn || isNonAdminAgent}
-                      onClick={() =>
-                        void onEnterPortal(selectedRole, {
-                          ownerSlot: effectiveOwnerSlot,
-                          joinInviteCode:
-                            effectiveOwnerSlot === 'owner_2'
-                              ? joinInviteCode.trim()
-                              : undefined,
-                        })
-                      }
-                      className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
+                      type="submit"
+                      disabled={signingIn}
+                      className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
                     >
-                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#EA4335"
-                          d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M3.3 7.3l3.2 2.4C7.4 7.5 9.5 6 12 6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 8.2 2.2 4.9 4.3 3.3 7.3z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M12 21.8c2.6 0 4.9-.9 6.5-2.4l-3-2.5c-.8.6-1.9 1-3.5 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.6 3.2 5 5.5 8.8 5.5z"
-                        />
-                        <path
-                          fill="#4285F4"
-                          d="M21.4 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.3l3 2.5c1.8-1.6 3-4.1 3-8.1z"
-                        />
-                      </svg>
                       <span>
                         {signingIn
-                          ? 'Connecting with Google...'
-                          : `Sign in with Google (${
-                              effectiveOwnerSlot === 'owner_2'
-                                ? 'Co-Owner 2'
-                                : activeCard.title
-                            })`}
+                          ? authMode === 'signup'
+                            ? 'Creating Account...'
+                            : 'Signing In...'
+                          : authMode === 'signup'
+                            ? `Create Account & Enter ${
+                                effectiveOwnerSlot === 'owner_2' ? 'Co-Owner 2' : activeCard.title
+                              }`
+                            : `Log In & Enter ${
+                                effectiveOwnerSlot === 'owner_2' ? 'Co-Owner 2' : activeCard.title
+                              }`}
                       </span>
                       <ArrowRight className="w-4 h-4 shrink-0" />
                     </button>
-                  </div>
+                  </form>
                 )}
               </div>
 
               <p className="text-[11px] text-slate-500 flex items-start gap-1.5 leading-relaxed pt-2 border-t border-slate-100">
                 <ShieldCheck className="w-3.5 h-3.5 text-teal-700 mt-0.5 shrink-0" />
                 <span>
-                  Verified Google Account sign-in with local browser workspace persistence.
+                  Passwords are salted and hashed on the server. First account created receives Managing Agent / Broker access.
                 </span>
               </p>
             </div>

@@ -251,7 +251,7 @@ export function TransactionGanttPage({
               </button>
             ) : null}
             <p className="text-xs sm:text-sm text-slate-200 truncate">
-              Interactive Blueprint Preview · Sign in with Google to connect triggers directly to your live Vault, Messages, and Milestones.
+              Interactive Blueprint Preview · Sign in to connect triggers directly to your live Vault, Messages, and Milestones.
             </p>
           </div>
           {onSignInToActivate ? (

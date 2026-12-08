@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import express from 'express';
-import type { NextFunction, Request, Response } from 'express';
+import type { Request, Response } from 'express';
+import { createLocalAuthService } from './authService.ts';
 import type {
   IntegrationEnvVarEntry,
   IntegrationWebhookEndpoint,
@@ -11,12 +12,6 @@ import type {
   VendorPreferredCrmStack,
   VendorWebsiteBuilderPlatform,
 } from '../types.ts';
-
-interface VerifiedGoogleCaller {
-  uid: string;
-  email: string;
-  name: string;
-}
 
 interface EnvCatalogSpec {
   keyName: string;
@@ -243,134 +238,72 @@ export function isSafeExternalHttpsUrl(rawUrl: string): boolean {
   }
 }
 
-function getConfiguredGoogleClientId(): string {
-  return (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
-}
-
-const GOOGLE_TOKENINFO_URL = 'https://www.googleapis.com/oauth2/v3/tokeninfo';
-const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
-const TOKEN_CACHE_TTL_MS = 60_000;
-const TOKEN_CACHE_MAX_ENTRIES = 500;
-
-const verifiedTokenCache = new Map<string, { caller: VerifiedGoogleCaller; expiresAt: number }>();
-
-async function verifyGoogleAccessToken(token: string): Promise<VerifiedGoogleCaller | null> {
-  const expectedClientId = getConfiguredGoogleClientId();
-  if (!expectedClientId || !token || token.length > 4096) return null;
-
-  const cacheKey = crypto.createHash('sha256').update(token).digest('hex');
-  const now = Date.now();
-  const cached = verifiedTokenCache.get(cacheKey);
-  if (cached && now < cached.expiresAt) {
-    return cached.caller;
-  }
-  if (cached) {
-    verifiedTokenCache.delete(cacheKey);
-  }
-
-  try {
-    const infoRes = await fetch(GOOGLE_TOKENINFO_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/x-www-form-urlencoded',
-        Accept: 'application/json',
-      },
-      body: new URLSearchParams({ access_token: token }),
-      signal: AbortSignal.timeout(5000),
-    });
-    if (!infoRes.ok) return null;
-
-    const info = (await infoRes.json()) as {
-      aud?: string;
-      azp?: string;
-      sub?: string;
-      email?: string;
-      email_verified?: string | boolean;
-      exp?: string | number;
-    };
-
-    const audienceMatches = info.aud === expectedClientId || info.azp === expectedClientId;
-    if (!audienceMatches) return null;
-    if (!info.sub || typeof info.sub !== 'string' || info.sub.length > 128) return null;
-    const isVerifiedEmail = info.email_verified === true || info.email_verified === 'true';
-    if (!isVerifiedEmail) return null;
-
-    const expSec = typeof info.exp === 'string' ? Number(info.exp) : info.exp;
-    const nowSec = Math.floor(now / 1000);
-    if (typeof expSec === 'number' && (!Number.isFinite(expSec) || expSec <= nowSec)) {
-      return null;
-    }
-
-    let displayName = info.email || 'Portal User';
-    try {
-      const profileRes = await fetch(GOOGLE_USERINFO_URL, {
-        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
-        signal: AbortSignal.timeout(4000),
-      });
-      if (profileRes.ok) {
-        const profile = (await profileRes.json()) as { name?: string };
-        if (profile.name) displayName = profile.name;
-      }
-    } catch {
-      // keep email fallback
-    }
-
-    const caller: VerifiedGoogleCaller = {
-      uid: info.sub,
-      email: (info.email || '').toLowerCase(),
-      name: sanitizeText(displayName, 80, info.email || 'Portal User'),
-    };
-
-    if (verifiedTokenCache.size >= TOKEN_CACHE_MAX_ENTRIES) {
-      const oldestKey = verifiedTokenCache.keys().next().value;
-      if (oldestKey) verifiedTokenCache.delete(oldestKey);
-    }
-    const expMs = typeof expSec === 'number' ? Math.min(now + TOKEN_CACHE_TTL_MS, expSec * 1000) : now + TOKEN_CACHE_TTL_MS;
-    verifiedTokenCache.set(cacheKey, { caller, expiresAt: expMs });
-
-    return caller;
-  } catch {
-    return null;
-  }
-}
-
-async function requireGoogleCaller(req: Request, res: Response, next: NextFunction) {
-  const expectedClientId = getConfiguredGoogleClientId();
-  if (!expectedClientId) {
-    res.status(503).json({
-      error: 'Google OAuth Client ID is not configured on the server (set GOOGLE_CLIENT_ID).',
-    });
-    return;
-  }
-  const authHeader = req.headers.authorization || '';
-  if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Verified Google Account sign-in required for User Setup API routes.' });
-    return;
-  }
-  const token = authHeader.slice('Bearer '.length).trim();
-  const caller = await verifyGoogleAccessToken(token);
-  if (!caller) {
-    res.status(401).json({ error: 'Invalid or expired Google access token.' });
-    return;
-  }
-  (req as Request & { googleCaller?: VerifiedGoogleCaller }).googleCaller = caller;
-  next();
-}
-
-function getCaller(req: Request): VerifiedGoogleCaller {
-  return (req as Request & { googleCaller: VerifiedGoogleCaller }).googleCaller;
-}
-
 export function createUserSetupRouter(options: {
   dataDir: string;
   onSetupEvent?: (notice: { title: string; detail: string }) => void;
 }) {
   const router = express.Router();
   const metaFile = path.resolve(options.dataDir, 'user-setup-meta.json');
+  const authService = createLocalAuthService(options.dataDir);
+  const requireCaller = authService.requireCaller;
+  const getCaller = authService.getCaller;
 
-  // Public non-secret OAuth client identifier for browser Google Sign-In
-  router.get('/auth-config', (_req: Request, res: Response) => {
-    res.json({ googleClientId: getConfiguredGoogleClientId() });
+  // --- Username & Password Authentication Routes ---
+  router.post('/auth/signup', async (req: Request, res: Response) => {
+    const ip = req.ip || req.socket.remoteAddress || 'local';
+    if (!authService.checkRateLimit(ip)) {
+      res.status(429).json({ error: 'Too many authentication attempts. Please try again shortly.' });
+      return;
+    }
+    const result = await authService.signup({
+      username: req.body?.username,
+      password: req.body?.password,
+      displayName: req.body?.displayName,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.status(201).json({
+      ok: true,
+      user: result.user,
+      token: result.token,
+      expiresInSec: result.expiresInSec,
+    });
+  });
+
+  router.post('/auth/login', async (req: Request, res: Response) => {
+    const ip = req.ip || req.socket.remoteAddress || 'local';
+    if (!authService.checkRateLimit(ip)) {
+      res.status(429).json({ error: 'Too many authentication attempts. Please try again shortly.' });
+      return;
+    }
+    const result = await authService.login({
+      username: req.body?.username,
+      password: req.body?.password,
+    });
+    if (!result.ok) {
+      res.status(result.status).json({ error: result.error });
+      return;
+    }
+    res.json({
+      ok: true,
+      user: result.user,
+      token: result.token,
+      expiresInSec: result.expiresInSec,
+    });
+  });
+
+  router.post('/auth/logout', (req: Request, res: Response) => {
+    const authHeader = req.headers.authorization || '';
+    if (authHeader.startsWith('Bearer ')) {
+      authService.revokeToken(authHeader.slice('Bearer '.length).trim());
+    }
+    res.json({ ok: true });
+  });
+
+  router.get('/auth/me', requireCaller, (req: Request, res: Response) => {
+    res.json({ ok: true, user: getCaller(req) });
   });
 
   // In-memory AES-256-GCM secret store per UID (never written to disk)
@@ -505,7 +438,7 @@ export function createUserSetupRouter(options: {
 
   // --- Authenticated Backend Secret & Webhook Management ---
 
-  router.get('/state', requireGoogleCaller, (req: Request, res: Response) => {
+  router.get('/state', requireCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const envVars = buildEnvListForUid(caller.uid);
     const webhooks: IntegrationWebhookEndpoint[] = metaState.webhooks
@@ -523,7 +456,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.post('/secrets', requireGoogleCaller, (req: Request, res: Response) => {
+  router.post('/secrets', requireCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const rawKey = sanitizeText(req.body?.keyName, 64).toUpperCase();
     if (!/^[A-Z][A-Z0-9_]{2,63}$/.test(rawKey)) {
@@ -580,7 +513,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.delete('/secrets/:keyName', requireGoogleCaller, (req: Request, res: Response) => {
+  router.delete('/secrets/:keyName', requireCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const rawKey = sanitizeText(req.params.keyName, 64).toUpperCase();
     getUserVault(caller.uid).delete(rawKey);
@@ -590,7 +523,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.post('/webhooks', requireGoogleCaller, (req: Request, res: Response) => {
+  router.post('/webhooks', requireCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const name = sanitizeText(req.body?.name, 100);
     const targetUrl = sanitizeText(req.body?.targetUrl, 300);
@@ -643,7 +576,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.post('/webhooks/:id/test', requireGoogleCaller, async (req: Request, res: Response) => {
+  router.post('/webhooks/:id/test', requireCaller, async (req: Request, res: Response) => {
     const caller = getCaller(req);
     const webhookId = sanitizeText(req.params.id, 64);
     const found = metaState.webhooks.find((w) => w.id === webhookId && w.uid === caller.uid);
@@ -717,7 +650,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.delete('/webhooks/:id', requireGoogleCaller, (req: Request, res: Response) => {
+  router.delete('/webhooks/:id', requireCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const webhookId = sanitizeText(req.params.id, 64);
     metaState.webhooks = metaState.webhooks.filter((w) => !(w.id === webhookId && w.uid === caller.uid));
@@ -726,7 +659,7 @@ export function createUserSetupRouter(options: {
     res.json({ ok: true });
   });
 
-  router.post('/ghl/verify', requireGoogleCaller, async (req: Request, res: Response) => {
+  router.post('/ghl/verify', requireCaller, async (req: Request, res: Response) => {
     const caller = getCaller(req);
     const ghlSiteUrl = sanitizeText(req.body?.ghlSiteUrl, 300);
     const ghlWebhookHookUrl = sanitizeText(req.body?.ghlWebhookHookUrl, 300);
@@ -814,7 +747,7 @@ export function createUserSetupRouter(options: {
 
   router.post(
     '/invites/register-preview',
-    requireGoogleCaller,
+    requireCaller,
     (req: Request, res: Response) => {
       const caller = getCaller(req);
       const inviteCode = sanitizeText(req.body?.inviteCode, 32).replace(/[^a-zA-Z0-9_-]/g, '');
@@ -987,7 +920,7 @@ export function createUserSetupRouter(options: {
 
   router.post(
     '/public-intakes/:id/consume',
-    requireGoogleCaller,
+    requireCaller,
     (req: Request, res: Response) => {
       const caller = getCaller(req);
       const id = sanitizeText(req.params.id, 64);

@@ -405,7 +405,7 @@ export function HomeSearchPage({
       }
     } else {
       setSaveFeedback(
-        `${nextSaved ? 'Bookmarked' : 'Removed'} ${item.address}. Sign in with Google on Listing Showcase or Portal Entry to persist alerts.`,
+        `${nextSaved ? 'Bookmarked' : 'Removed'} ${item.address}. Sign in on Portal Entry to persist alerts.`,
       );
     }
   }
@@ -770,7 +770,7 @@ export function HomeSearchPage({
                 onClick={onSignIn}
                 className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
-                Google Sign-In
+                Sign In
               </button>
             )}
           </div>

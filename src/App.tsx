@@ -1,9 +1,10 @@
 import {
   getCurrentUser,
-  isAdminEmail,
+  isAdminUser,
   onAuthStateChanged,
-  signInWithGoogle,
-  signOutGoogle,
+  signInWithCredentials,
+  signOutUser,
+  signUpWithCredentials,
   type AppUser as User,
 } from './auth.ts';
 import {
@@ -49,7 +50,11 @@ import { IntegrationsAndReports } from './components/IntegrationsAndReports.tsx'
 import { LeadSiteStudio } from './components/LeadSiteStudio.tsx';
 import { MessagingHub } from './components/MessagingHub.tsx';
 import { OfferLadderHub } from './components/OfferLadderHub.tsx';
-import { PortalEntry, type PortalEntryAuthOptions } from './components/PortalEntry.tsx';
+import {
+  PortalEntry,
+  type CredentialsAuthPayload,
+  type PortalEntryAuthOptions,
+} from './components/PortalEntry.tsx';
 import { PropertyShowcasePage } from './components/PropertyShowcasePage.tsx';
 import { PublicLeadSiteView } from './components/PublicLeadSiteView.tsx';
 import { ResilientImage } from './components/ResilientImage.tsx';
@@ -680,7 +685,7 @@ function AppContent() {
           avatarUrl:
             user.photoURL ||
             (resolvedRole === 'buyer' ? AVATAR_BUYER : AVATAR_AGENT),
-          vendorTier: isAdminEmail(user.email) ? 'premium' : 'free',
+          vendorTier: isAdminUser(user) ? 'premium' : 'free',
         };
         setSession(nextSession);
         setTxId(result.txId);
@@ -717,7 +722,7 @@ function AppContent() {
         const saved = getSavedUserProfile(user.uid);
         if (active && saved) {
           const effectiveRole: UserRole =
-            saved.portalRole === 'agent' && !isAdminEmail(user.email) ? 'buyer' : saved.portalRole;
+            saved.portalRole === 'agent' && !isAdminUser(user) ? 'buyer' : saved.portalRole;
           await activateWorkspaceForUser(user, effectiveRole, { ownerSlot: saved.ownerSlot });
         }
       } catch (error) {
@@ -814,7 +819,7 @@ function AppContent() {
     });
     const unsubCrmSync = subscribeToCrmSyncLogsFs(
       authUser.uid,
-      isAdminEmail(authUser.email),
+      isAdminUser(authUser),
       (logs) => {
         setCrmSyncLogs(logs);
       },
@@ -864,22 +869,53 @@ function AppContent() {
 
   const handleEnterPortal = useCallback(
     async (role: UserRole, options?: PortalEntryAuthOptions) => {
+      const user = getCurrentUser();
+      if (!user) {
+        setPortalPreferredRole(role);
+        setPreviewPortal(true);
+        setPreviewSearch(false);
+        setPreviewListing(false);
+        setPreviewGantt(false);
+        setErrorMsg('Please log in or create an account to enter the workspace.');
+        return;
+      }
       setLoading(true);
       setErrorMsg('');
       try {
-        let user = getCurrentUser();
-        if (!user) {
-          user = await signInWithGoogle();
-          setAuthUser(user);
-        }
         await activateWorkspaceForUser(user, role, options);
       } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'Google Sign-In could not be completed.';
+        setErrorMsg(err instanceof Error ? err.message : 'Unable to enter workspace.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [activateWorkspaceForUser],
+  );
+
+  const handleCredentialsAuth = useCallback(
+    async (
+      payload: CredentialsAuthPayload,
+      role: UserRole,
+      options?: PortalEntryAuthOptions,
+    ) => {
+      setLoading(true);
+      setErrorMsg('');
+      try {
+        const user =
+          payload.mode === 'signup'
+            ? await signUpWithCredentials(payload.username, payload.password, payload.displayName)
+            : await signInWithCredentials(payload.username, payload.password);
+        setAuthUser(user);
+        const targetRole: UserRole =
+          role === 'agent' && !isAdminUser(user) ? 'buyer' : role;
+        await activateWorkspaceForUser(user, targetRole, options);
+      } catch (err) {
         setErrorMsg(
-          msg.includes('popup-closed-by-user')
-            ? 'Google Sign-In popup was closed before completing authentication.'
-            : msg,
+          err instanceof Error
+            ? err.message
+            : payload.mode === 'signup'
+              ? 'Unable to create account.'
+              : 'Invalid username or password.',
         );
       } finally {
         setLoading(false);
@@ -907,7 +943,7 @@ function AppContent() {
   const handleSignOut = useCallback(async () => {
     setLoading(true);
     try {
-      await signOutGoogle();
+      await signOutUser();
       setSession(null);
       setTxId(null);
       setWorkspace(null);
@@ -2330,7 +2366,11 @@ function AppContent() {
             ? () => {
                 setPreviewSearch(false);
                 if (typeof window !== 'undefined') window.location.hash = '';
-                void handleEnterPortal(isAdminEmail(authUser?.email) ? 'agent' : 'buyer');
+                if (authUser) {
+                  void handleEnterPortal(isAdminUser(authUser) ? 'agent' : 'buyer');
+                } else {
+                  openPortalEntryView();
+                }
               }
             : undefined
         }
@@ -2468,11 +2508,15 @@ function AppContent() {
               type="button"
               onClick={() => {
                 setPreviewGantt(false);
-                void handleEnterPortal(isAdminEmail(authUser?.email) ? 'agent' : 'buyer');
+                if (authUser) {
+                  void handleEnterPortal(isAdminUser(authUser) ? 'agent' : 'buyer');
+                } else {
+                  openPortalEntryView();
+                }
               }}
               className="px-4 py-2 text-xs font-medium rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
-              Google Sign-In
+              Sign In
             </button>
           </header>
           <main className="flex-1 max-w-7xl w-full mx-auto p-4 sm:p-8">
@@ -2481,7 +2525,11 @@ function AppContent() {
               onBackToPortalEntry={() => openPortalEntryView()}
               onSignInToActivate={() => {
                 setPreviewGantt(false);
-                void handleEnterPortal(isAdminEmail(authUser?.email) ? 'agent' : 'buyer');
+                if (authUser) {
+                  void handleEnterPortal(isAdminUser(authUser) ? 'agent' : 'buyer');
+                } else {
+                  openPortalEntryView();
+                }
               }}
             />
           </main>
@@ -2494,11 +2542,12 @@ function AppContent() {
         <PortalEntry
           authUser={authUser}
           initialRole={
-            portalPreferredRole || (isAdminEmail(authUser?.email) ? 'agent' : 'buyer')
+            portalPreferredRole || (isAdminUser(authUser) ? 'agent' : 'buyer')
           }
           signingIn={loading}
           errorMsg={errorMsg}
           onEnterPortal={handleEnterPortal}
+          onCredentialsAuth={handleCredentialsAuth}
           onSignOut={handleSignOut}
           onOpenHomeSearch={() => openHomeSearch()}
           onOpenLeadSite={openPublicSite}
@@ -2531,7 +2580,7 @@ function AppContent() {
   }
 
   const activeNavMeta = visibleNavItems.find((item) => item.id === activeTab) || visibleNavItems[0];
-  const allowAgentRole = isAdminEmail(authUser.email);
+  const allowAgentRole = isAdminUser(authUser);
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex">

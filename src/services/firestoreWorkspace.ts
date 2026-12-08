@@ -1,4 +1,4 @@
-import { isAdminEmail, type AppUser as User } from '../auth.ts';
+import { isAdminUser, type AppUser as User } from '../auth.ts';
 import {
   DEFAULT_ENV_STATUS,
   DEFAULT_LEADSITE_CONFIG,
@@ -385,7 +385,7 @@ export async function ensureUserAndSeedWorkspace(
   previousVisitAt: string;
   ownerSlot: 'owner_1' | 'owner_2' | 'standard';
 }> {
-  const admin = isAdminEmail(user.email);
+  const admin = isAdminUser(user);
   if (!admin && requestedRole === 'agent') {
     throw new Error(
       'Managing Agent / Broker portal access is restricted to verified brokerage accounts. Please choose Home Buyer, Home Seller, Lender, Escrow Officer, or Vendor / Contractor.',
@@ -1850,8 +1850,8 @@ export function subscribeToUserSetupFs(
     onUpdate(
       clone({
         setupConfig: dbState.integrationSetups[user.uid] || null,
-        partnerInvites: dbState.partnerInvites.filter((p) => p.ownerId === user.uid || isAdminEmail(user.email)),
-        vendorIntakes: dbState.vendorIntakes.filter((v) => v.ownerId === user.uid || isAdminEmail(user.email)),
+        partnerInvites: dbState.partnerInvites.filter((p) => p.ownerId === user.uid || isAdminUser(user)),
+        vendorIntakes: dbState.vendorIntakes.filter((v) => v.ownerId === user.uid || isAdminUser(user)),
       }),
     );
   };

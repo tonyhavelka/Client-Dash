@@ -1,4 +1,4 @@
-import { getCurrentUser, signInWithGoogle, type AppUser as User } from '../auth.ts';
+import { getCurrentUser, type AppUser as User } from '../auth.ts';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -563,9 +563,10 @@ export function PropertyShowcasePage({
     setCmaSaveFeedback('');
     setCmaSaveError('');
     try {
-      let currentUser = getCurrentUser();
+      const currentUser = getCurrentUser();
       if (!currentUser) {
-        currentUser = await signInWithGoogle();
+        setCmaSaveError('Please sign in with your username and password on Portal Entry before saving Listing Agent CMA changes.');
+        return;
       }
       const saved = await saveListingCmaConfigFs(currentUser, cmaConfig);
       setCmaConfig(saved);
@@ -577,11 +578,7 @@ export function PropertyShowcasePage({
     } catch (err) {
       const msg =
         err instanceof Error ? err.message : 'Unable to save Listing Agent CMA configuration.';
-      setCmaSaveError(
-        msg.includes('popup-closed-by-user')
-          ? 'Google Sign-In was closed before saving Listing Agent CMA changes.'
-          : msg,
-      );
+      setCmaSaveError(msg);
     } finally {
       setSavingCmaConfig(false);
     }
@@ -727,9 +724,10 @@ export function PropertyShowcasePage({
     setEnrollBusy(true);
     setEnrollError('');
     try {
-      let currentUser = getCurrentUser();
+      const currentUser = getCurrentUser();
       if (!currentUser) {
-        currentUser = await signInWithGoogle();
+        setEnrollError('Please sign in or create an account on Portal Entry to enroll and save alerts.');
+        return;
       }
       const profile = await enrollSearchMemberFs(currentUser, {
         memberName: enrollName.trim() || currentUser.displayName || 'Search Member',

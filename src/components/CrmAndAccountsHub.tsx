@@ -627,7 +627,7 @@ export function CrmAndAccountsHub({
             />
           </div>
           <div className="md:col-span-3">
-            <label className="block text-xs font-medium text-slate-700 mb-1">Google Sign-In Email</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Account Username / Email</label>
             <input
               type="email"
               required
@@ -905,13 +905,13 @@ export function CrmAndAccountsHub({
         </div>
       </section>
 
-      {/* Section 4: Local Workspace Storage & Google Account Auth Info */}
+      {/* Section 4: Local Workspace Storage & Username/Password Auth Info */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-teal-700" />
             <h2 className="text-base font-bold text-slate-900">
-              Workspace Storage &amp; Google Account Sign-In
+              Workspace Storage &amp; Account Sign-In
             </h2>
           </div>
           <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800">
@@ -921,7 +921,7 @@ export function CrmAndAccountsHub({
         </div>
 
         <p className="text-xs text-slate-600 leading-relaxed">
-          Portal records, accounts, tasks, and CRM connections are persisted locally in your browser workspace and scoped to your verified Google Account sign-in.
+          Portal records, accounts, tasks, and CRM connections are persisted locally in your browser workspace and scoped to your signed-in account.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
@@ -930,7 +930,7 @@ export function CrmAndAccountsHub({
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
               Authentication Mode
             </div>
-            <div className="text-slate-600">Google Account Sign-In Only</div>
+            <div className="text-slate-600">Username &amp; Password (Salted Hash)</div>
           </div>
           <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
             <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
@@ -948,7 +948,7 @@ export function CrmAndAccountsHub({
               Last Sync State ({formatTimeAgo(crmConnection?.lastSyncedAt || new Date().toISOString())})
             </div>
             <div className="text-slate-600">
-              {crmConnection?.lastSyncSummary || 'Saved locally with verified Google Account session.'}
+              {crmConnection?.lastSyncSummary || 'Saved locally with active account session.'}
             </div>
           </div>
         </div>
