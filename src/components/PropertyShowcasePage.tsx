@@ -1,4 +1,4 @@
-import { signInWithPopup, type User } from 'firebase/auth';
+import { getCurrentUser, signInWithGoogle, type AppUser as User } from '../auth.ts';
 import {
   AlertTriangle,
   ArrowLeft,
@@ -61,7 +61,6 @@ import {
   type LiveRouteSummary,
 } from './ListingGoogleMaps.tsx';
 import { AVATAR_AGENT, STATIC_LISTINGS } from '../data/seedCatalog.ts';
-import { auth, googleProvider } from '../firebase.ts';
 import {
   enrollSearchMemberFs,
   saveListingCmaConfigFs,
@@ -564,17 +563,16 @@ export function PropertyShowcasePage({
     setCmaSaveFeedback('');
     setCmaSaveError('');
     try {
-      let currentUser = auth.currentUser;
+      let currentUser = getCurrentUser();
       if (!currentUser) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        currentUser = cred.user;
+        currentUser = await signInWithGoogle();
       }
       const saved = await saveListingCmaConfigFs(currentUser, cmaConfig);
       setCmaConfig(saved);
       setCmaDraftDirty(false);
       if (onCmaConfigSaved) onCmaConfigSaved(saved);
       setCmaSaveFeedback(
-        `Listing Agent CMA criteria & partner links saved to Cloud Firestore for ${activeListing.address}.`,
+        `Listing Agent CMA criteria & partner links saved locally for ${activeListing.address}.`,
       );
     } catch (err) {
       const msg =
@@ -729,10 +727,9 @@ export function PropertyShowcasePage({
     setEnrollBusy(true);
     setEnrollError('');
     try {
-      let currentUser = auth.currentUser;
+      let currentUser = getCurrentUser();
       if (!currentUser) {
-        const cred = await signInWithPopup(auth, googleProvider);
-        currentUser = cred.user;
+        currentUser = await signInWithGoogle();
       }
       const profile = await enrollSearchMemberFs(currentUser, {
         memberName: enrollName.trim() || currentUser.displayName || 'Search Member',

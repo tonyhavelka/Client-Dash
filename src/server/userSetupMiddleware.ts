@@ -12,7 +12,7 @@ import type {
   VendorWebsiteBuilderPlatform,
 } from '../types.ts';
 
-interface VerifiedFirebaseCaller {
+interface VerifiedGoogleCaller {
   uid: string;
   email: string;
   name: string;
@@ -243,120 +243,122 @@ export function isSafeExternalHttpsUrl(rawUrl: string): boolean {
   }
 }
 
-function loadFirebaseProjectId(): string {
-  try {
-    const cfgPath = path.resolve(process.cwd(), 'firebase-applet-config.json');
-    if (fs.existsSync(cfgPath)) {
-      const raw = JSON.parse(fs.readFileSync(cfgPath, 'utf8')) as { projectId?: string };
-      if (raw.projectId) return raw.projectId;
-    }
-  } catch {
-    // fallback handled below
-  }
-  return process.env.GOOGLE_CLOUD_PROJECT || 'gen-lang-client-0762361249';
+function getConfiguredGoogleClientId(): string {
+  return (process.env.GOOGLE_CLIENT_ID || process.env.VITE_GOOGLE_CLIENT_ID || '').trim();
 }
 
-const FIREBASE_PROJECT_ID = loadFirebaseProjectId();
-const JWK_ENDPOINT =
-  'https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com';
+const GOOGLE_TOKENINFO_URL = 'https://www.googleapis.com/oauth2/v3/tokeninfo';
+const GOOGLE_USERINFO_URL = 'https://www.googleapis.com/oauth2/v3/userinfo';
+const TOKEN_CACHE_TTL_MS = 60_000;
+const TOKEN_CACHE_MAX_ENTRIES = 500;
 
-let cachedJwks: { keys: Map<string, crypto.KeyObject>; expiresAt: number } | null = null;
+const verifiedTokenCache = new Map<string, { caller: VerifiedGoogleCaller; expiresAt: number }>();
 
-async function getFirebasePublicKey(kid: string): Promise<crypto.KeyObject | null> {
+async function verifyGoogleAccessToken(token: string): Promise<VerifiedGoogleCaller | null> {
+  const expectedClientId = getConfiguredGoogleClientId();
+  if (!expectedClientId || !token || token.length > 4096) return null;
+
+  const cacheKey = crypto.createHash('sha256').update(token).digest('hex');
   const now = Date.now();
-  if (cachedJwks && now < cachedJwks.expiresAt && cachedJwks.keys.has(kid)) {
-    return cachedJwks.keys.get(kid) || null;
+  const cached = verifiedTokenCache.get(cacheKey);
+  if (cached && now < cached.expiresAt) {
+    return cached.caller;
   }
+  if (cached) {
+    verifiedTokenCache.delete(cacheKey);
+  }
+
   try {
-    const res = await fetch(JWK_ENDPOINT, {
-      headers: { Accept: 'application/json' },
+    const infoRes = await fetch(GOOGLE_TOKENINFO_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: new URLSearchParams({ access_token: token }),
       signal: AbortSignal.timeout(5000),
     });
-    if (!res.ok) return null;
-    const json = (await res.json()) as { keys?: Array<Record<string, unknown>> };
-    const keys = new Map<string, crypto.KeyObject>();
-    for (const jwk of json.keys || []) {
-      const kId = typeof jwk.kid === 'string' ? jwk.kid : '';
-      if (kId) {
-        try {
-          const keyObj = crypto.createPublicKey({ key: jwk, format: 'jwk' });
-          keys.set(kId, keyObj);
-        } catch {
-          // skip invalid entry
-        }
-      }
-    }
-    cachedJwks = { keys, expiresAt: now + 55 * 60 * 1000 };
-    return keys.get(kid) || null;
-  } catch {
-    return null;
-  }
-}
+    if (!infoRes.ok) return null;
 
-async function verifyFirebaseIdToken(token: string): Promise<VerifiedFirebaseCaller | null> {
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-
-  try {
-    const header = JSON.parse(Buffer.from(parts[0], 'base64url').toString('utf8')) as {
-      alg?: string;
-      kid?: string;
-    };
-    const payload = JSON.parse(Buffer.from(parts[1], 'base64url').toString('utf8')) as {
+    const info = (await infoRes.json()) as {
       aud?: string;
-      iss?: string;
+      azp?: string;
       sub?: string;
-      exp?: number;
-      iat?: number;
       email?: string;
-      email_verified?: boolean;
-      name?: string;
+      email_verified?: string | boolean;
+      exp?: string | number;
     };
 
-    if (header.alg !== 'RS256' || !header.kid) return null;
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (payload.aud !== FIREBASE_PROJECT_ID) return null;
-    if (payload.iss !== `https://securetoken.google.com/${FIREBASE_PROJECT_ID}`) return null;
-    if (!payload.sub || typeof payload.sub !== 'string' || payload.sub.length > 128) return null;
-    if (typeof payload.exp !== 'number' || payload.exp <= nowSec) return null;
-    if (payload.email_verified !== true) return null;
+    const audienceMatches = info.aud === expectedClientId || info.azp === expectedClientId;
+    if (!audienceMatches) return null;
+    if (!info.sub || typeof info.sub !== 'string' || info.sub.length > 128) return null;
+    const isVerifiedEmail = info.email_verified === true || info.email_verified === 'true';
+    if (!isVerifiedEmail) return null;
 
-    const pubKey = await getFirebasePublicKey(header.kid);
-    if (!pubKey) return null;
+    const expSec = typeof info.exp === 'string' ? Number(info.exp) : info.exp;
+    const nowSec = Math.floor(now / 1000);
+    if (typeof expSec === 'number' && (!Number.isFinite(expSec) || expSec <= nowSec)) {
+      return null;
+    }
 
-    const signedData = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
-    const signature = Buffer.from(parts[2], 'base64url');
-    const verified = crypto.verify('RSA-SHA256', signedData, pubKey, signature);
-    if (!verified) return null;
+    let displayName = info.email || 'Portal User';
+    try {
+      const profileRes = await fetch(GOOGLE_USERINFO_URL, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/json' },
+        signal: AbortSignal.timeout(4000),
+      });
+      if (profileRes.ok) {
+        const profile = (await profileRes.json()) as { name?: string };
+        if (profile.name) displayName = profile.name;
+      }
+    } catch {
+      // keep email fallback
+    }
 
-    return {
-      uid: payload.sub,
-      email: (payload.email || '').toLowerCase(),
-      name: sanitizeText(payload.name, 80, payload.email || 'Portal User'),
+    const caller: VerifiedGoogleCaller = {
+      uid: info.sub,
+      email: (info.email || '').toLowerCase(),
+      name: sanitizeText(displayName, 80, info.email || 'Portal User'),
     };
+
+    if (verifiedTokenCache.size >= TOKEN_CACHE_MAX_ENTRIES) {
+      const oldestKey = verifiedTokenCache.keys().next().value;
+      if (oldestKey) verifiedTokenCache.delete(oldestKey);
+    }
+    const expMs = typeof expSec === 'number' ? Math.min(now + TOKEN_CACHE_TTL_MS, expSec * 1000) : now + TOKEN_CACHE_TTL_MS;
+    verifiedTokenCache.set(cacheKey, { caller, expiresAt: expMs });
+
+    return caller;
   } catch {
     return null;
   }
 }
 
-async function requireFirebaseCaller(req: Request, res: Response, next: NextFunction) {
+async function requireGoogleCaller(req: Request, res: Response, next: NextFunction) {
+  const expectedClientId = getConfiguredGoogleClientId();
+  if (!expectedClientId) {
+    res.status(503).json({
+      error: 'Google OAuth Client ID is not configured on the server (set GOOGLE_CLIENT_ID).',
+    });
+    return;
+  }
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Verified Firebase sign-in required for User Setup API routes.' });
+    res.status(401).json({ error: 'Verified Google Account sign-in required for User Setup API routes.' });
     return;
   }
   const token = authHeader.slice('Bearer '.length).trim();
-  const caller = await verifyFirebaseIdToken(token);
+  const caller = await verifyGoogleAccessToken(token);
   if (!caller) {
-    res.status(401).json({ error: 'Invalid or expired Firebase ID token.' });
+    res.status(401).json({ error: 'Invalid or expired Google access token.' });
     return;
   }
-  (req as Request & { firebaseCaller?: VerifiedFirebaseCaller }).firebaseCaller = caller;
+  (req as Request & { googleCaller?: VerifiedGoogleCaller }).googleCaller = caller;
   next();
 }
 
-function getCaller(req: Request): VerifiedFirebaseCaller {
-  return (req as Request & { firebaseCaller: VerifiedFirebaseCaller }).firebaseCaller;
+function getCaller(req: Request): VerifiedGoogleCaller {
+  return (req as Request & { googleCaller: VerifiedGoogleCaller }).googleCaller;
 }
 
 export function createUserSetupRouter(options: {
@@ -366,7 +368,12 @@ export function createUserSetupRouter(options: {
   const router = express.Router();
   const metaFile = path.resolve(options.dataDir, 'user-setup-meta.json');
 
-  // In-memory AES-256-GCM secret store per UID (never written to disk or Firestore)
+  // Public non-secret OAuth client identifier for browser Google Sign-In
+  router.get('/auth-config', (_req: Request, res: Response) => {
+    res.json({ googleClientId: getConfiguredGoogleClientId() });
+  });
+
+  // In-memory AES-256-GCM secret store per UID (never written to disk)
   const secretVaultByUid = new Map<string, Map<string, EncryptedSecretBox>>();
   const webhookSecretsById = new Map<string, string>();
 
@@ -498,7 +505,7 @@ export function createUserSetupRouter(options: {
 
   // --- Authenticated Backend Secret & Webhook Management ---
 
-  router.get('/state', requireFirebaseCaller, (req: Request, res: Response) => {
+  router.get('/state', requireGoogleCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const envVars = buildEnvListForUid(caller.uid);
     const webhooks: IntegrationWebhookEndpoint[] = metaState.webhooks
@@ -516,7 +523,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.post('/secrets', requireFirebaseCaller, (req: Request, res: Response) => {
+  router.post('/secrets', requireGoogleCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const rawKey = sanitizeText(req.body?.keyName, 64).toUpperCase();
     if (!/^[A-Z][A-Z0-9_]{2,63}$/.test(rawKey)) {
@@ -573,7 +580,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.delete('/secrets/:keyName', requireFirebaseCaller, (req: Request, res: Response) => {
+  router.delete('/secrets/:keyName', requireGoogleCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const rawKey = sanitizeText(req.params.keyName, 64).toUpperCase();
     getUserVault(caller.uid).delete(rawKey);
@@ -583,7 +590,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.post('/webhooks', requireFirebaseCaller, (req: Request, res: Response) => {
+  router.post('/webhooks', requireGoogleCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const name = sanitizeText(req.body?.name, 100);
     const targetUrl = sanitizeText(req.body?.targetUrl, 300);
@@ -636,7 +643,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.post('/webhooks/:id/test', requireFirebaseCaller, async (req: Request, res: Response) => {
+  router.post('/webhooks/:id/test', requireGoogleCaller, async (req: Request, res: Response) => {
     const caller = getCaller(req);
     const webhookId = sanitizeText(req.params.id, 64);
     const found = metaState.webhooks.find((w) => w.id === webhookId && w.uid === caller.uid);
@@ -710,7 +717,7 @@ export function createUserSetupRouter(options: {
     });
   });
 
-  router.delete('/webhooks/:id', requireFirebaseCaller, (req: Request, res: Response) => {
+  router.delete('/webhooks/:id', requireGoogleCaller, (req: Request, res: Response) => {
     const caller = getCaller(req);
     const webhookId = sanitizeText(req.params.id, 64);
     metaState.webhooks = metaState.webhooks.filter((w) => !(w.id === webhookId && w.uid === caller.uid));
@@ -719,7 +726,7 @@ export function createUserSetupRouter(options: {
     res.json({ ok: true });
   });
 
-  router.post('/ghl/verify', requireFirebaseCaller, async (req: Request, res: Response) => {
+  router.post('/ghl/verify', requireGoogleCaller, async (req: Request, res: Response) => {
     const caller = getCaller(req);
     const ghlSiteUrl = sanitizeText(req.body?.ghlSiteUrl, 300);
     const ghlWebhookHookUrl = sanitizeText(req.body?.ghlWebhookHookUrl, 300);
@@ -807,7 +814,7 @@ export function createUserSetupRouter(options: {
 
   router.post(
     '/invites/register-preview',
-    requireFirebaseCaller,
+    requireGoogleCaller,
     (req: Request, res: Response) => {
       const caller = getCaller(req);
       const inviteCode = sanitizeText(req.body?.inviteCode, 32).replace(/[^a-zA-Z0-9_-]/g, '');
@@ -980,7 +987,7 @@ export function createUserSetupRouter(options: {
 
   router.post(
     '/public-intakes/:id/consume',
-    requireFirebaseCaller,
+    requireGoogleCaller,
     (req: Request, res: Response) => {
       const caller = getCaller(req);
       const id = sanitizeText(req.params.id, 64);

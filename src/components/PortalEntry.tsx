@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth';
+import { isAdminEmail, type AppUser as User } from '../auth.ts';
 import {
   ArrowRight,
   Building2,
@@ -20,7 +20,6 @@ import {
   Wrench,
 } from 'lucide-react';
 import { useState } from 'react';
-import { isAdminEmail } from '../firebase.ts';
 import type { UserRole } from '../types.ts';
 import { ResilientImage } from './ResilientImage.tsx';
 
@@ -35,18 +34,6 @@ interface PortalEntryProps {
   signingIn: boolean;
   errorMsg: string;
   onEnterPortal: (role: UserRole, options?: PortalEntryAuthOptions) => Promise<void>;
-  onEmailPasswordAuth: (payload: {
-    mode: 'signin' | 'signup';
-    email: string;
-    password: string;
-    displayName?: string;
-    role: UserRole;
-    ownerSlot: 'owner_1' | 'owner_2' | 'standard';
-    joinInviteCode?: string;
-  }) => Promise<void>;
-  onResendVerification: () => Promise<void>;
-  onRefreshVerification: (role: UserRole, options?: PortalEntryAuthOptions) => Promise<void>;
-  onSendPasswordReset: (email: string) => Promise<void>;
   onSignOut: () => Promise<void>;
   onOpenGanttPreview?: () => void;
   onOpenListingShowcase?: (listingId?: string) => void;
@@ -137,10 +124,6 @@ export function PortalEntry({
   signingIn,
   errorMsg,
   onEnterPortal,
-  onEmailPasswordAuth,
-  onResendVerification,
-  onRefreshVerification,
-  onSendPasswordReset,
   onSignOut,
   onOpenGanttPreview,
   onOpenListingShowcase,
@@ -150,21 +133,9 @@ export function PortalEntry({
   onOpenHomePage,
 }: PortalEntryProps) {
   const [selectedRole, setSelectedRole] = useState<UserRole>(initialRole);
-  const [authMethod, setAuthMethod] = useState<'email_password' | 'google'>('email_password');
-  const [emailMode, setEmailMode] = useState<'signin' | 'signup'>('signin');
   const [ownerSlot, setOwnerSlot] = useState<'owner_1' | 'owner_2'>('owner_1');
-
-  // Separate Owner 1 & Owner 2 credential form fields so couples/partners have distinct entry points
-  const [owner1Email, setOwner1Email] = useState('');
-  const [owner1Password, setOwner1Password] = useState('');
-  const [owner1Name, setOwner1Name] = useState('');
-
-  const [owner2Email, setOwner2Email] = useState('');
-  const [owner2Password, setOwner2Password] = useState('');
-  const [owner2Name, setOwner2Name] = useState('');
   const [joinInviteCode, setJoinInviteCode] = useState('');
-
-  const [noticeMsg, setNoticeMsg] = useState('');
+  const noticeMsg = '';
 
   const activeCard = ROLE_CARDS.find((c) => c.role === selectedRole) || ROLE_CARDS[0];
   const isDualOwnerRole = selectedRole === 'buyer' || selectedRole === 'seller';
@@ -174,41 +145,6 @@ export function PortalEntry({
 
   const isNonAdminAgent =
     Boolean(authUser) && !isAdminEmail(authUser?.email) && selectedRole === 'agent';
-  const isUnverifiedUser = Boolean(authUser && !authUser.emailVerified);
-
-  const activeEmail = isDualOwnerRole && ownerSlot === 'owner_2' ? owner2Email : owner1Email;
-  const activePassword =
-    isDualOwnerRole && ownerSlot === 'owner_2' ? owner2Password : owner1Password;
-  const activeName = isDualOwnerRole && ownerSlot === 'owner_2' ? owner2Name : owner1Name;
-
-  async function handleEmailSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    setNoticeMsg('');
-    if (!activeEmail.trim() || !activePassword) return;
-    await onEmailPasswordAuth({
-      mode: emailMode,
-      email: activeEmail.trim(),
-      password: activePassword,
-      displayName: activeName.trim() || undefined,
-      role: selectedRole,
-      ownerSlot: effectiveOwnerSlot,
-      joinInviteCode: effectiveOwnerSlot === 'owner_2' ? joinInviteCode.trim() : undefined,
-    });
-    if (emailMode === 'signup') {
-      setNoticeMsg(
-        `Verification link sent to ${activeEmail.trim()}. Confirm your email inbox, then click "I Verified — Continue" below.`,
-      );
-    }
-  }
-
-  async function handleResetPasswordClick() {
-    if (!activeEmail.trim()) {
-      setNoticeMsg('Enter your email address above first, then click Reset Password.');
-      return;
-    }
-    await onSendPasswordReset(activeEmail.trim());
-    setNoticeMsg(`Password reset email sent to ${activeEmail.trim()}.`);
-  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col">
@@ -457,9 +393,7 @@ export function PortalEntry({
                   </p>
                   <h2 className="text-lg font-bold text-slate-900 mt-0.5">
                     {authUser
-                      ? isUnverifiedUser
-                        ? 'Verify Email to Enter Household Account'
-                        : 'Verified Session Active'
+                      ? 'Verified Session Active'
                       : isDualOwnerRole
                         ? 'Two Co-Owner Login Entry Points'
                         : 'Sign In to Your Portal'}
@@ -514,7 +448,7 @@ export function PortalEntry({
                   </div>
                 ) : null}
 
-                {/* If signed in: verify email step OR open workspace card */}
+                {/* Signed in with Google OR Google Account sign-in button */}
                 {authUser ? (
                   <div className="space-y-3">
                     <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
@@ -555,325 +489,112 @@ export function PortalEntry({
                       </div>
                     ) : null}
 
-                    {isUnverifiedUser ? (
-                      <div className="p-4 rounded-xl bg-amber-50 border border-amber-200 space-y-3 text-xs text-amber-900">
-                        <div className="flex items-start gap-2">
-                          <MailCheck className="w-4 h-4 text-amber-700 mt-0.5 shrink-0" />
-                          <div>
-                            <p className="font-semibold">Email verification required</p>
-                            <p className="mt-0.5 leading-relaxed">
-                              Click the verification link sent to <strong>{authUser.email}</strong> to unlock encrypted Firestore sync, then click Continue below.
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          <button
-                            type="button"
-                            disabled={signingIn}
-                            onClick={() =>
-                              void onRefreshVerification(selectedRole, {
-                                ownerSlot: effectiveOwnerSlot,
-                                joinInviteCode:
-                                  effectiveOwnerSlot === 'owner_2'
-                                    ? joinInviteCode.trim()
-                                    : undefined,
-                              })
-                            }
-                            className="px-3 py-2 rounded-lg bg-slate-900 text-white font-semibold hover:bg-slate-800 cursor-pointer disabled:opacity-50"
-                          >
-                            I Verified — Continue
-                          </button>
-                          <button
-                            type="button"
-                            disabled={signingIn}
-                            onClick={() => {
-                              void onResendVerification();
-                              setNoticeMsg(`Verification email re-sent to ${authUser.email}.`);
-                            }}
-                            className="px-3 py-2 rounded-lg border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-100/60 cursor-pointer"
-                          >
-                            Resend Email
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
-                      <button
-                        type="button"
-                        disabled={signingIn || isNonAdminAgent}
-                        onClick={() =>
-                          void onEnterPortal(selectedRole, {
-                            ownerSlot: effectiveOwnerSlot,
-                            joinInviteCode:
-                              effectiveOwnerSlot === 'owner_2' ? joinInviteCode.trim() : undefined,
-                          })
-                        }
-                        className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
-                      >
-                        <span>
-                          {signingIn
-                            ? 'Entering Workspace...'
-                            : `Enter ${activeCard.title} (${
-                                effectiveOwnerSlot === 'owner_2'
-                                  ? 'Co-Owner 2'
-                                  : effectiveOwnerSlot === 'owner_1'
-                                    ? 'Owner 1'
-                                    : 'Portal'
-                              })`}
-                        </span>
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                    )}
+                    <button
+                      type="button"
+                      disabled={signingIn || isNonAdminAgent}
+                      onClick={() =>
+                        void onEnterPortal(selectedRole, {
+                          ownerSlot: effectiveOwnerSlot,
+                          joinInviteCode:
+                            effectiveOwnerSlot === 'owner_2' ? joinInviteCode.trim() : undefined,
+                        })
+                      }
+                      className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
+                    >
+                      <span>
+                        {signingIn
+                          ? 'Entering Workspace...'
+                          : `Enter ${activeCard.title} (${
+                              effectiveOwnerSlot === 'owner_2'
+                                ? 'Co-Owner 2'
+                                : effectiveOwnerSlot === 'owner_1'
+                                  ? 'Owner 1'
+                                  : 'Portal'
+                            })`}
+                      </span>
+                      <ArrowRight className="w-4 h-4" />
+                    </button>
                   </div>
                 ) : (
-                  <div className="space-y-3.5">
-                    {/* Auth Method Tabs: Login + Password vs Google Sign-In */}
-                    <div className="flex items-center justify-between border-b border-slate-200 pb-2">
-                      <div className="flex items-center gap-3 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => setAuthMethod('email_password')}
-                          className={`pb-1 font-semibold border-b-2 transition-colors cursor-pointer ${
-                            authMethod === 'email_password'
-                              ? 'border-teal-700 text-teal-800'
-                              : 'border-transparent text-slate-500 hover:text-slate-900'
-                          }`}
-                        >
-                          Login &amp; Password
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setAuthMethod('google')}
-                          className={`pb-1 font-semibold border-b-2 transition-colors cursor-pointer ${
-                            authMethod === 'google'
-                              ? 'border-teal-700 text-teal-800'
-                              : 'border-transparent text-slate-500 hover:text-slate-900'
-                          }`}
-                        >
-                          Google Account
-                        </button>
-                      </div>
-
-                      {authMethod === 'email_password' ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setEmailMode((m) => (m === 'signin' ? 'signup' : 'signin'))
-                          }
-                          className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:underline cursor-pointer"
-                        >
-                          <UserPlus className="w-3 h-3" />
-                          {emailMode === 'signin' ? 'Create Login' : 'Existing Login'}
-                        </button>
-                      ) : null}
+                  <div className="space-y-3">
+                    <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed">
+                      {isDualOwnerRole ? (
+                        ownerSlot === 'owner_2' ? (
+                          <span>
+                            <strong className="text-slate-900">Co-Owner #2 Entry Point:</strong>{' '}
+                            Sign in with your Google Account and enter Owner 1&apos;s Household Invite Code to share repairs, bills, Dream Board &amp; messages.
+                          </span>
+                        ) : (
+                          <span>
+                            <strong className="text-slate-900">Owner #1 Primary Entry Point:</strong>{' '}
+                            Sign in with your Google Account to open your homeowner workspace.
+                          </span>
+                        )
+                      ) : (
+                        <span>
+                          Sign in with your Google Account to access {activeCard.title}.
+                        </span>
+                      )}
                     </div>
 
-                    {authMethod === 'email_password' ? (
-                      <form onSubmit={handleEmailSubmit} className="space-y-3">
-                        <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200 text-[11px] text-slate-600 leading-relaxed">
-                          {isDualOwnerRole ? (
-                            ownerSlot === 'owner_2' ? (
-                              <span>
-                                <strong className="text-slate-900">Co-Owner #2 Entry Point:</strong>{' '}
-                                Sign in or create a separate password for your partner/spouse, then enter Owner 1&apos;s Household Invite Code to share repairs, bills, Dream Board &amp; messages.
-                              </span>
-                            ) : (
-                              <span>
-                                <strong className="text-slate-900">Owner #1 Primary Entry Point:</strong>{' '}
-                                Sign in with your own email &amp; password. You can invite Co-Owner #2 inside the Homeowner Hub anytime.
-                              </span>
-                            )
-                          ) : (
-                            <span>
-                              Sign in or create your verified login for {activeCard.title}.
-                            </span>
-                          )}
-                        </div>
-
-                        {emailMode === 'signup' ? (
-                          <div>
-                            <label className="block text-xs font-medium text-slate-700 mb-1">
-                              {effectiveOwnerSlot === 'owner_2'
-                                ? 'Co-Owner 2 Full Name'
-                                : 'Full Name'}
-                            </label>
-                            <input
-                              type="text"
-                              required
-                              value={activeName}
-                              onChange={(e) =>
-                                isDualOwnerRole && ownerSlot === 'owner_2'
-                                  ? setOwner2Name(e.target.value)
-                                  : setOwner1Name(e.target.value)
-                              }
-                              placeholder={
-                                effectiveOwnerSlot === 'owner_2'
-                                  ? 'Alex Lin-Carter'
-                                  : 'Maya Lin-Carter'
-                              }
-                              className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
-                            />
-                          </div>
-                        ) : null}
-
-                        <div>
-                          <label className="block text-xs font-medium text-slate-700 mb-1">
-                            {isDualOwnerRole
-                              ? ownerSlot === 'owner_2'
-                                ? 'Co-Owner 2 Email Login'
-                                : 'Owner 1 Email Login'
-                              : 'Email Login'}
-                          </label>
-                          <input
-                            type="email"
-                            required
-                            value={activeEmail}
-                            onChange={(e) =>
-                              isDualOwnerRole && ownerSlot === 'owner_2'
-                                ? setOwner2Email(e.target.value)
-                                : setOwner1Email(e.target.value)
-                            }
-                            placeholder={
-                              isDualOwnerRole && ownerSlot === 'owner_2'
-                                ? 'partner@example.com'
-                                : 'owner@example.com'
-                            }
-                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
-                          />
-                        </div>
-
-                        <div>
-                          <div className="flex items-center justify-between mb-1">
-                            <label className="text-xs font-medium text-slate-700">
-                              Password (min 6 chars)
-                            </label>
-                            {emailMode === 'signin' ? (
-                              <button
-                                type="button"
-                                onClick={() => void handleResetPasswordClick()}
-                                className="text-[11px] text-teal-700 hover:underline cursor-pointer"
-                              >
-                                Reset Password
-                              </button>
-                            ) : null}
-                          </div>
-                          <input
-                            type="password"
-                            required
-                            minLength={6}
-                            value={activePassword}
-                            onChange={(e) =>
-                              isDualOwnerRole && ownerSlot === 'owner_2'
-                                ? setOwner2Password(e.target.value)
-                                : setOwner1Password(e.target.value)
-                            }
-                            placeholder="••••••••"
-                            className="w-full px-3 py-2 text-xs bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
-                          />
-                        </div>
-
-                        {isDualOwnerRole && ownerSlot === 'owner_2' ? (
-                          <div>
-                            <label className="block text-xs font-medium text-slate-700 mb-1">
-                              Household Invite Code (from Owner 1)
-                            </label>
-                            <input
-                              type="text"
-                              value={joinInviteCode}
-                              onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())}
-                              placeholder="Optional now · e.g. CD-742RIDGE"
-                              className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
-                            />
-                          </div>
-                        ) : null}
-
-                        <button
-                          type="submit"
-                          disabled={signingIn || isNonAdminAgent}
-                          className="w-full flex items-center justify-center gap-2 px-4 py-2.5 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
-                        >
-                          <KeyRound className="w-4 h-4" />
-                          <span>
-                            {signingIn
-                              ? 'Authenticating...'
-                              : emailMode === 'signup'
-                                ? `Create ${
-                                    effectiveOwnerSlot === 'owner_2'
-                                      ? 'Co-Owner 2'
-                                      : activeCard.title
-                                  } Account`
-                                : `Sign In as ${
-                                    effectiveOwnerSlot === 'owner_2'
-                                      ? 'Co-Owner 2'
-                                      : effectiveOwnerSlot === 'owner_1'
-                                        ? 'Owner 1'
-                                        : activeCard.title
-                                  }`}
-                          </span>
-                          <ArrowRight className="w-4 h-4" />
-                        </button>
-                      </form>
-                    ) : (
-                      <div className="space-y-3">
-                        {isDualOwnerRole && ownerSlot === 'owner_2' ? (
-                          <div>
-                            <label className="block text-xs font-medium text-slate-700 mb-1">
-                              Household Invite Code (links Google Co-Owner #2 to Owner 1)
-                            </label>
-                            <input
-                              type="text"
-                              value={joinInviteCode}
-                              onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())}
-                              placeholder="e.g. CD-742RIDGE"
-                              className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
-                            />
-                          </div>
-                        ) : null}
-
-                        <button
-                          type="button"
-                          disabled={signingIn || isNonAdminAgent}
-                          onClick={() =>
-                            void onEnterPortal(selectedRole, {
-                              ownerSlot: effectiveOwnerSlot,
-                              joinInviteCode:
-                                effectiveOwnerSlot === 'owner_2'
-                                  ? joinInviteCode.trim()
-                                  : undefined,
-                            })
-                          }
-                          className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
-                        >
-                          <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
-                            <path
-                              fill="#EA4335"
-                              d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
-                            />
-                            <path
-                              fill="#34A853"
-                              d="M3.3 7.3l3.2 2.4C7.4 7.5 9.5 6 12 6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 8.2 2.2 4.9 4.3 3.3 7.3z"
-                            />
-                            <path
-                              fill="#FBBC05"
-                              d="M12 21.8c2.6 0 4.9-.9 6.5-2.4l-3-2.5c-.8.6-1.9 1-3.5 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.6 3.2 5 5.5 8.8 5.5z"
-                            />
-                            <path
-                              fill="#4285F4"
-                              d="M21.4 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.3l3 2.5c1.8-1.6 3-4.1 3-8.1z"
-                            />
-                          </svg>
-                          <span>
-                            {signingIn
-                              ? 'Connecting with Google...'
-                              : `Continue with Google (${
-                                  effectiveOwnerSlot === 'owner_2'
-                                    ? 'Co-Owner 2'
-                                    : activeCard.title
-                                })`}
-                          </span>
-                          <ArrowRight className="w-4 h-4 shrink-0" />
-                        </button>
+                    {isDualOwnerRole && ownerSlot === 'owner_2' ? (
+                      <div>
+                        <label className="block text-xs font-medium text-slate-700 mb-1">
+                          Household Invite Code (links Google Co-Owner #2 to Owner 1)
+                        </label>
+                        <input
+                          type="text"
+                          value={joinInviteCode}
+                          onChange={(e) => setJoinInviteCode(e.target.value.toUpperCase())}
+                          placeholder="e.g. CD-742RIDGE"
+                          className="w-full px-3 py-2 text-xs font-mono bg-white border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-teal-700"
+                        />
                       </div>
-                    )}
+                    ) : null}
+
+                    <button
+                      type="button"
+                      disabled={signingIn || isNonAdminAgent}
+                      onClick={() =>
+                        void onEnterPortal(selectedRole, {
+                          ownerSlot: effectiveOwnerSlot,
+                          joinInviteCode:
+                            effectiveOwnerSlot === 'owner_2'
+                              ? joinInviteCode.trim()
+                              : undefined,
+                        })
+                      }
+                      className="w-full flex items-center justify-center gap-3 px-4 py-3 rounded-lg bg-slate-900 text-white hover:bg-slate-800 transition-colors text-sm font-medium cursor-pointer disabled:opacity-60"
+                    >
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#EA4335"
+                          d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M3.3 7.3l3.2 2.4C7.4 7.5 9.5 6 12 6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 8.2 2.2 4.9 4.3 3.3 7.3z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M12 21.8c2.6 0 4.9-.9 6.5-2.4l-3-2.5c-.8.6-1.9 1-3.5 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.6 3.2 5 5.5 8.8 5.5z"
+                        />
+                        <path
+                          fill="#4285F4"
+                          d="M21.4 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.1 2.5-2.1 3.3l3 2.5c1.8-1.6 3-4.1 3-8.1z"
+                        />
+                      </svg>
+                      <span>
+                        {signingIn
+                          ? 'Connecting with Google...'
+                          : `Sign in with Google (${
+                              effectiveOwnerSlot === 'owner_2'
+                                ? 'Co-Owner 2'
+                                : activeCard.title
+                            })`}
+                      </span>
+                      <ArrowRight className="w-4 h-4 shrink-0" />
+                    </button>
                   </div>
                 )}
               </div>
@@ -881,7 +602,7 @@ export function PortalEntry({
               <p className="text-[11px] text-slate-500 flex items-start gap-1.5 leading-relaxed pt-2 border-t border-slate-100">
                 <ShieldCheck className="w-3.5 h-3.5 text-teal-700 mt-0.5 shrink-0" />
                 <span>
-                  Firebase Auth + Cloud Firestore verified sessions. Both Co-Owner logins share real-time communications, repair ledgers, Dream Boards, Annual Cost Reviews &amp; Honey-Do tasks.
+                  Verified Google Account sign-in with local browser workspace persistence.
                 </span>
               </p>
             </div>

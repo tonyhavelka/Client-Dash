@@ -14,7 +14,6 @@ import {
   Webhook,
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import firebaseConfig from '../../firebase-applet-config.json';
 import type {
   CrmConnectionConfig,
   CrmProviderName,
@@ -906,47 +905,37 @@ export function CrmAndAccountsHub({
         </div>
       </section>
 
-      {/* Section 4: Firebase Portal Database Guide & Live Provisioning Info */}
+      {/* Section 4: Local Workspace Storage & Google Account Auth Info */}
       <section className="bg-white border border-slate-200 rounded-xl p-6 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Database className="w-4 h-4 text-teal-700" />
             <h2 className="text-base font-bold text-slate-900">
-              Firebase Portal Database · Already Provisioned &amp; Live
+              Workspace Storage &amp; Google Account Sign-In
             </h2>
           </div>
-          <a
-            href={`https://console.firebase.google.com/project/${firebaseConfig.projectId}/firestore`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-300 bg-white text-xs font-semibold text-slate-800 hover:border-teal-700"
-          >
-            Open Firebase Console
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
+          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-800">
+            <CheckCircle2 className="w-3.5 h-3.5" />
+            Local Storage Active
+          </span>
         </div>
 
         <p className="text-xs text-slate-600 leading-relaxed">
-          Your Google AI Studio workspace automatically provisioned and secured your Firebase project and Cloud Firestore database with deployed security rules (<code className="font-mono">firestore.rules</code>):
+          Portal records, accounts, tasks, and CRM connections are persisted locally in your browser workspace and scoped to your verified Google Account sign-in.
         </p>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
           <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
             <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
               <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" />
-              Project &amp; Database ID
+              Authentication Mode
             </div>
-            <div className="font-mono text-[11px] text-slate-700 break-all">
-              Project: {firebaseConfig.projectId}
-            </div>
-            <div className="font-mono text-[11px] text-slate-500 break-all">
-              Database: {firebaseConfig.firestoreDatabaseId}
-            </div>
+            <div className="text-slate-600">Google Account Sign-In Only</div>
           </div>
           <div className="p-3.5 rounded-lg bg-slate-50 border border-slate-200 space-y-1">
             <div className="font-semibold text-slate-900 inline-flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-teal-700" />
-              Live Portal Collections
+              Persisted Stores
             </div>
             <div className="text-slate-600">
               <code className="font-mono">portalAccounts</code>, <code className="font-mono">crmConnections</code>,{' '}
@@ -959,7 +948,7 @@ export function CrmAndAccountsHub({
               Last Sync State ({formatTimeAgo(crmConnection?.lastSyncedAt || new Date().toISOString())})
             </div>
             <div className="text-slate-600">
-              {crmConnection?.lastSyncSummary || 'Connected with Google Sign-In + Firestore security rules enforced.'}
+              {crmConnection?.lastSyncSummary || 'Saved locally with verified Google Account session.'}
             </div>
           </div>
         </div>
